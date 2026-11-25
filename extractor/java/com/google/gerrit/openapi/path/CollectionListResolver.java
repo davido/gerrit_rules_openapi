@@ -149,7 +149,7 @@ public final class CollectionListResolver {
       return resolveView(covariant, collection, "list() return type");
     }
 
-    // RestView<P> return: inspect the (single) return expression.
+    // Generic RestView<P> / RestReadView<P> return: inspect the (single) return expression.
     List<ReturnTree> returns = returnsInBody(list);
     if (returns.isEmpty()) {
       return Result.unsupported("list() has no return statement (throws, or listing unsupported)");
@@ -186,13 +186,14 @@ public final class CollectionListResolver {
 
   /**
    * Shape 0: if {@code list()}'s declared return type is the concrete view itself (a covariant
-   * override, not the generic {@code RestView<P>}), its name -- by full dotted name where available
-   * (handles fully-qualified / cross-package / nested types), else the simple name. Null otherwise.
+   * override, not the generic {@code RestView<P>} / {@code RestReadView<P>}), its name -- by full
+   * dotted name where available (handles fully-qualified / cross-package / nested types), else the
+   * simple name. Null otherwise.
    */
   @Nullable
   private static String covariantReturnName(MethodTree list) {
     String simple = AstUtil.lastIdent(list.getReturnType());
-    if (simple == null || simple.equals("RestView")) {
+    if (simple == null || simple.equals("RestView") || simple.equals("RestReadView")) {
       return null;
     }
     String dotted = AstUtil.dottedName(list.getReturnType());

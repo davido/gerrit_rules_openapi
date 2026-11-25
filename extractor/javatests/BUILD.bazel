@@ -9,3 +9,11 @@ java_test(
     use_testrunner = False,
     deps = ["//extractor/java:inventory_lib"],
 )
+
+java_test(
+    name = "collection_list_resolver_test",
+    srcs = ["com/google/gerrit/openapi/path/CollectionListResolverTest.java"],
+    main_class = "com.google.gerrit.openapi.path.CollectionListResolverTest",
+    use_testrunner = False,
+    deps = ["//extractor/java:inventory_lib"],
+)
