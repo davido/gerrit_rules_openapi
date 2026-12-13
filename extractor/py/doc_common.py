@@ -348,6 +348,49 @@ def grab_description(lines, i, state, current, blank_skip, stops, lstrip):
         state.records[current]["description"] = desc
 
 
+_LINK = re.compile(r"link:#?[^\[\]]*\[([^\]]*)\]")
+_MDLINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def clean_prose(text):
+    """Collapse intra-paragraph whitespace and strip AsciiDoc ``link:#x[Text]`` and
+    Markdown ``[Text](url)`` to ``Text``, keeping inline ``code`` backticks. Used for
+    multi-paragraph descriptions from either doc dialect."""
+    text = _LINK.sub(r"\1", text)
+    text = _MDLINK.sub(r"\1", text)
+    text = re.sub(r"[ \t]+", " ", text).strip()
+    return text
+
+
+def grab_prose(lines, i, stops, blank_skip, lstrip):
+    """Multi-paragraph prose after the verb line at index ``i``: wrapped lines in a
+    paragraph join with a space, blank lines separate paragraphs (kept as ``\\n\\n``),
+    and ``stops`` end the span. Returns ``(text, j)``, link markup stripped."""
+    j = i + 1
+    while j < len(lines) and lines[j].strip() in blank_skip:
+        j += 1
+    paras, cur = [], []
+    while j < len(lines):
+        s = lines[j].strip()
+        if s in blank_skip:
+            if cur:
+                paras.append(" ".join(cur))
+                cur = []
+            j += 1
+            continue
+        probe = lines[j].lstrip() if lstrip else lines[j]
+        if probe.startswith(stops):
+            break
+        cur.append(s)
+        j += 1
+    if cur:
+        paras.append(" ".join(cur))
+    paras = [clean_prose(p) for p in paras]
+    # Drop list/example lead-ins (a paragraph ending in ":" introduces a block we skip).
+    paras = [p for p in paras if p and p not in ("OR", "AND") and not p.endswith(":")]
+    return "\n\n".join(paras), j
+
+
 def record_doc_title(title, state):
     """The document's title heading (first non-empty wins across the file manifest)."""
     title = (title or "").strip()

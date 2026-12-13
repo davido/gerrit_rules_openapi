@@ -36,12 +36,34 @@ TABLE_SEP = re.compile(r"^\s*\|[-:\s|]+\|\s*$")  # | --- | --- | separator row
 STOPS = ("#", "```", "|", "*", "-", ">")
 
 
+def _append_suffix(state, current, suffix_paras):
+    """Append trailing prose (what follows a section's examples) to its description."""
+    if not (current and suffix_paras and current in state.records):
+        return
+    cleaned = [dc.clean_prose(p) for p in suffix_paras]
+    extra = "\n\n".join(p for p in cleaned if p and not p.endswith(":"))
+    if not extra:
+        return
+    d = state.records[current]["description"]
+    state.records[current]["description"] = (d + "\n\n" + extra) if d else extra
+
+
 def parse_file(lines, base, state):
     title = None
     current = None
     entity = None  # the *Info/*Input entity whose field table we're under
     in_fence = False  # inside a ``` fenced block?
+    seen_example = False  # has this section's first #### Request/#### Response been seen?
+    suffix_paras, suffix_cur = [], []  # trailing prose accumulated after the examples
     i = 0
+
+    def end_section():
+        nonlocal suffix_paras, suffix_cur, seen_example
+        if suffix_cur:
+            suffix_paras.append(" ".join(suffix_cur))
+        _append_suffix(state, current, suffix_paras)
+        suffix_paras, suffix_cur, seen_example = [], [], False
+
     while i < len(lines):
         line = lines[i]
         if line.strip().startswith("```"):  # fenced-block delimiter
@@ -58,8 +80,11 @@ def parse_file(lines, base, state):
             block, i = dc.read_block(lines, i, lambda s: s.strip().startswith("```"))
             if block is not None:
                 dc.consume_example(block, htext.capitalize(), current, state)
+            seen_example = True
+            suffix_paras, suffix_cur = [], []  # any prose so far was inter-example glue
             continue
         if h:
+            end_section()  # flush the previous section's trailing prose
             title = htext
             current = None
             # Document envelope: the first level-1 heading is the doc title and the lead
@@ -90,9 +115,24 @@ def parse_file(lines, base, state):
             continue
         v = VERB.match(line)
         if v and title:
+            end_section()  # next verb in the section: flush the prior one
             path = MDLINK.sub(r"\1", v.group(2))  # unwrap md links before shared clean
             current = dc.record_section(
                 v.group(1), dc.canon(dc.clean_path(path)), title, base, state
             )
-            dc.grab_description(lines, i, state, current, ("",), STOPS, lstrip=True)
+            # Lead prose: everything from the verb line to the first example block.
+            desc, _ = dc.grab_prose(lines, i, STOPS, ("",), lstrip=True)
+            if desc and not state.records[current]["description"]:
+                state.records[current]["description"] = desc
+            i += 1
+            continue
+        if current and seen_example:  # collect trailing prose that follows the examples
+            s = line.strip()
+            if not s or s.startswith(STOPS):
+                if suffix_cur:
+                    suffix_paras.append(" ".join(suffix_cur))
+                    suffix_cur = []
+            else:
+                suffix_cur.append(s)
         i += 1
+    end_section()

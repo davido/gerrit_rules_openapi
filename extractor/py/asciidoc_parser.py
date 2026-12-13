@@ -59,12 +59,34 @@ def field_table(block, entity, state):
         dc.record_field(entity, cells[t], cells[t + ncols - 1], state)
 
 
+def _append_suffix(state, current, suffix_paras):
+    """Append trailing prose (what follows a section's examples) to its description."""
+    if not (current and suffix_paras and current in state.records):
+        return
+    cleaned = [dc.clean_prose(p) for p in suffix_paras]
+    extra = "\n\n".join(p for p in cleaned if p and not p.endswith(":"))
+    if not extra:
+        return
+    d = state.records[current]["description"]
+    state.records[current]["description"] = (d + "\n\n" + extra) if d else extra
+
+
 def parse_file(lines, base, state):
     title = None
     current = None  # (method, path) of the last verb line in this section
     entity = None  # the CamelCase entity whose field table we're under
     in_literal = False  # inside a ---- listing block?
+    seen_example = False  # has this section's first .Request/.Response been seen?
+    suffix_paras, suffix_cur = [], []  # trailing prose accumulated after the examples
     i = 0
+
+    def end_section():
+        nonlocal suffix_paras, suffix_cur, seen_example
+        if suffix_cur:
+            suffix_paras.append(" ".join(suffix_cur))
+        _append_suffix(state, current, suffix_paras)
+        suffix_paras, suffix_cur, seen_example = [], [], False
+
     while i < len(lines):
         line = lines[i]
         if line.strip() == "----":  # listing-block delimiter (four dashes)
@@ -84,11 +106,14 @@ def parse_file(lines, base, state):
             continue
         h = HEADING.match(line)
         if h:
+            end_section()  # flush the previous section's trailing prose
             title = h.group(1).strip()
             if line.lstrip().startswith("=== "):
                 current = None
             em = ENTITY.match(line)
             entity = em.group(1) if em else None
+            i += 1
+            continue
         if entity and FIELD_TABLE.match(line):  # entity field table
             block, i = dc.read_block(lines, i, lambda s: s.startswith("|="))
             if block is not None:
@@ -96,14 +121,31 @@ def parse_file(lines, base, state):
             continue
         v = VERB.match(line)
         if v and title:
+            end_section()  # OR-form / next verb in the section: flush the prior one
             current = dc.record_section(
                 v.group(1), dc.canon(dc.clean_path(v.group(2))), title, base, state
             )
-            dc.grab_description(lines, i, state, current, ("", "--"), STOPS, lstrip=False)
+            # Lead prose: everything from the verb line to the first example block.
+            desc, _ = dc.grab_prose(lines, i, STOPS, ("", "--"), lstrip=False)
+            if desc and not state.records[current]["description"]:
+                state.records[current]["description"] = desc
+            i += 1
+            continue
         b = BLOCK.match(line)
         if b and current:  # .Request/.Response: consume the ---- block, skip past it
             block, i = dc.read_block(lines, i, lambda s: s.strip() == "----")
             if block is not None:
                 dc.consume_example(block, b.group(1), current, state)
+            seen_example = True
+            suffix_paras, suffix_cur = [], []  # any prose so far was inter-example glue
             continue
+        if current and seen_example:  # collect trailing prose that follows the examples
+            s = line.strip()
+            if not s or s.startswith(STOPS):
+                if suffix_cur:
+                    suffix_paras.append(" ".join(suffix_cur))
+                    suffix_cur = []
+            else:
+                suffix_cur.append(s)
         i += 1
+    end_section()
