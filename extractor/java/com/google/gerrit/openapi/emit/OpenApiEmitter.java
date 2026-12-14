@@ -107,6 +107,17 @@ public final class OpenApiEmitter {
           .add(row);
     }
 
+    // Plugin REST collection roots must carry a trailing slash: HttpPluginServlet routes a plugin
+    // collection only at .../<collection>/, and the bare form 404s (core's RestApiServlet accepts
+    // both). Re-key the whole path entry so the slash is consistent across the emitted key,
+    // operation(), override matching, and generatedKeys. operationId() and tag() skip empty path
+    // segments, so ids and tags are unchanged.
+    Map<String, Map<String, List<Map<String, Object>>>> withSlashes = new TreeMap<>();
+    for (Map.Entry<String, Map<String, List<Map<String, Object>>>> e : byPath.entrySet()) {
+      withSlashes.put(pluginCollectionKey(e.getKey(), e.getValue()), e.getValue());
+    }
+    byPath = withSlashes;
+
     StringBuilder sb = new StringBuilder();
     sb.append("{\n  \"openapi\": \"3.1.0\",\n  \"info\": ");
     Map<String, Object> info = new LinkedHashMap<>();
@@ -258,6 +269,43 @@ public final class OpenApiEmitter {
    */
   private static String normalizePath(String path) {
     return path.startsWith("/") ? path : "/" + path;
+  }
+
+  /**
+   * A plugin REST collection root must carry a trailing slash in the emitted path. {@code
+   * HttpPluginServlet} routes a plugin collection only at {@code .../<collection>/} -- the bare form
+   * 404s -- unlike core's {@code RestApiServlet}, which accepts both. So the slash is added for
+   * plugin-mounted collection roots only; core paths and plugin resource/action paths are untouched.
+   *
+   * <p>Used to re-key the path entry up front, so the slash is consistent across the emitted key,
+   * {@code operation()}, override matching, and {@code generatedKeys}. It is invisible to {@link
+   * #operationId} and {@link #tag} (both skip empty path segments), so ids and tags are unchanged.
+   */
+  private static String pluginCollectionKey(
+      String path, Map<String, List<Map<String, Object>>> methods) {
+    if (path.endsWith("/")) {
+      return path;
+    }
+    // /plugins/<name>/<...> is served by HttpPluginServlet. Exclude core's own plugins collection
+    // (/plugins/{plugin-id}, a parameter second segment), a normal RestApiServlet route.
+    String[] segs = path.split("/", -1); // ["", "plugins", "<name>", ...]
+    if (segs.length < 4
+        || !segs[1].equals("plugins")
+        || segs[2].isEmpty()
+        || segs[2].startsWith("{")) {
+      return path;
+    }
+    for (List<Map<String, Object>> rows : methods.values()) {
+      for (Map<String, Object> row : rows) {
+        if (Boolean.TRUE.equals(row.get("child_list"))) {
+          return path + "/"; // a child(...) collection-list endpoint
+        }
+        if (row.get("binding") instanceof String b && b.startsWith("rootList(")) {
+          return path + "/"; // a synthesized root-collection list endpoint
+        }
+      }
+    }
+    return path;
   }
 
   /** Re-key a path's methods into VERB_ORDER (then alphabetical) for stable output. */
